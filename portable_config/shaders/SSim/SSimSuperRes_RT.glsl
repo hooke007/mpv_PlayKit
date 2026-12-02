@@ -5,10 +5,10 @@
 LICENSE:
   --- PAPER ver.
   https://ece.uwaterloo.ca/~z70wang/research/ssim/
-  --- RAW ver.
+  --- zachsaw ver.
   https://github.com/zachsaw/MPDN_Extensions/blob/master/LICENSE
   --- igv ver. (upstream)
-  https://gist.github.com/igv/2364ffa6e81540f29cb7ab4c9bc05b6b
+  https://gist.github.com/igv/36508af3ffc84410fe39761d6969be10
 
 */
 

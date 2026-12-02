@@ -6,10 +6,8 @@
 LICENSE:
   --- PAPER ver.
   https://ece.uwaterloo.ca/~z70wang/research/ssim/
-  --- RAW ver.
+  --- zachsaw ver.
   https://github.com/zachsaw/MPDN_Extensions/blob/master/LICENSE
-  --- VapourSynth ver.
-  https://github.com/WolframRhodium/muvsfunc/blob/c92c5c6389b12ecd1f6e6471ad47d2de3b60fe7e/muvsfunc.py#L3666
   --- igv ver. (upstream)
   https://gist.github.com/igv/36508af3ffc84410fe39761d6969be10
 
