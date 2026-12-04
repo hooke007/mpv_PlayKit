@@ -1,6 +1,6 @@
 --[[
 
-VCS扩展菜单 — uosc_addones 子模块
+VCS扩展菜单 — uosc_addons 子模块
 
 ]]
 

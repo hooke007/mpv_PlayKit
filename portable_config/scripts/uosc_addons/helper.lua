@@ -1,6 +1,6 @@
 --[[
 
-辅助函数 — uosc_addones 子模块
+辅助函数 — uosc_addons 子模块
 
 ]]
 

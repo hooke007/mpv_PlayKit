@@ -1,6 +1,6 @@
 --[[
 
-属性检查扩展菜单 — uosc_addones 子模块
+属性检查扩展菜单 — uosc_addons 子模块
 
 ]]
 

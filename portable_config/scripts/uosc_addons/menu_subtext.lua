@@ -1,6 +1,6 @@
 --[[
 
-字幕行扩展菜单 — uosc_addones 子模块
+字幕行扩展菜单 — uosc_addons 子模块
 
 ]]
 
