@@ -18,171 +18,243 @@ LICENSE:
 //!PARAM K
 //!TYPE float
 //!MINIMUM 1.0
-//!MAXIMUM 10.0
+//!MAXIMUM 8.0
 5.0
 
 
-//!HOOK MAIN
+//!HOOK LUMA
 //!BIND HOOKED
-//!SAVE DCCI_PRE
-//!DESC [DCCI_RT] pre
+//!SAVE DCCI_PAPER_LUMA_DIAG
+//!DESC [DCCI_RT] diagonal
 //!WIDTH HOOKED.w 2 *
 //!HEIGHT HOOKED.h 2 *
-//!WHEN OUTPUT.w HOOKED.w 1.200 * > OUTPUT.h HOOKED.h 1.200 * > *
+//!WHEN OUTPUT.w HOOKED.w 1.2 * > OUTPUT.h HOOKED.h 1.2 * > *
+//!COMPONENTS 1
 
-const vec4 CUBIC_WEIGHTS = vec4(-0.0625, 0.5625, 0.5625, -0.0625);
+#define GRAD_SCALE 255.0
 
-float getPixel(ivec2 coord) {
-	return linearize(texelFetch(HOOKED_raw, coord, 0)).r;
+ivec2 dcci_clamp_pixel(ivec2 pixel, ivec2 size) {
+    return clamp(pixel, ivec2(0), size - 1);
 }
 
-vec3 getPixelRGB(ivec2 coord) {
-	return linearize(texelFetch(HOOKED_raw, coord, 0)).rgb;
+float dcci_read_low(ivec2 pixel) {
+    ivec2 size = ivec2(HOOKED_size);
+    return HOOKED_mul * texelFetch(
+        HOOKED_raw,
+        dcci_clamp_pixel(pixel, size),
+        0
+    ).x;
+}
+
+float dcci_cubic(float a, float b, float c, float d) {
+    return (-a + 9.0 * b + 9.0 * c - d) / 16.0;
+}
+
+float dcci_diagonal_delta(ivec2 pixel, int direction) {
+    float a;
+    float b;
+    if (direction == 1) {
+        a = dcci_read_low(pixel + ivec2(1, 0));
+        b = dcci_read_low(pixel + ivec2(0, 1));
+    } else {
+        a = dcci_read_low(pixel + ivec2(1, 1));
+        b = dcci_read_low(pixel);
+    }
+    return abs(a - b) * GRAD_SCALE;
+}
+
+float dcci_mix_directions(
+    float value1,
+    float value2,
+    float gradient1,
+    float gradient2
+) {
+    if (1.0 + gradient1 > T * (1.0 + gradient2))
+        return clamp(value2, 0.0, 1.0);
+    if (1.0 + gradient2 > T * (1.0 + gradient1))
+        return clamp(value1, 0.0, 1.0);
+
+    float weight1 = 1.0 / (1.0 + pow(gradient1, K));
+    float weight2 = 1.0 / (1.0 + pow(gradient2, K));
+    return clamp(
+        (weight1 * value1 + weight2 * value2) / (weight1 + weight2),
+        0.0,
+        1.0
+    );
 }
 
 vec4 hook() {
+    ivec2 source_size = ivec2(HOOKED_size);
+    ivec2 output_size = source_size * 2;
+    ivec2 output_pixel = ivec2(floor(HOOKED_pos * vec2(output_size)));
+    output_pixel = clamp(output_pixel, ivec2(0), output_size - 1);
 
-	ivec2 hr_coord = ivec2(floor(gl_FragCoord.xy));
-	bvec2 is_odd = bvec2(hr_coord % 2);
+    int odd_x = output_pixel.x - 2 * (output_pixel.x / 2);
+    int odd_y = output_pixel.y - 2 * (output_pixel.y / 2);
+    if (odd_x == 0 && odd_y == 0) {
+        return vec4(dcci_read_low(output_pixel / 2), 0.0, 0.0, 1.0);
+    }
+    if (odd_x == 0 || odd_y == 0)
+        return vec4(0.0);
 
-	if (!is_odd.x && !is_odd.y) {
-		ivec2 lr_coord = hr_coord / 2;
-		return vec4(texelFetch(HOOKED_raw, lr_coord, 0).rgb, 1.0);
-	}
+    ivec2 base = output_pixel / 2;
+    float gradient1 = 0.0;
+    float gradient2 = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            ivec2 cell = base + ivec2(x, y);
+            if (cell.x < 0 || cell.y < 0 ||
+                cell.x >= source_size.x - 1 ||
+                cell.y >= source_size.y - 1)
+            {
+                continue;
+            }
+            gradient1 += dcci_diagonal_delta(cell, 1);
+            gradient2 += dcci_diagonal_delta(cell, 2);
+        }
+    }
 
-	if (is_odd.x && is_odd.y) {
-		ivec2 lr_origin = (hr_coord - 1) / 2 - ivec2(1);
+    float value1 = dcci_cubic(
+        dcci_read_low(base + ivec2(2, -1)),
+        dcci_read_low(base + ivec2(0, 1)),
+        dcci_read_low(base + ivec2(1, 0)),
+        dcci_read_low(base + ivec2(-1, 2))
+    );
+    float value2 = dcci_cubic(
+        dcci_read_low(base + ivec2(-1, -1)),
+        dcci_read_low(base),
+        dcci_read_low(base + ivec2(1, 1)),
+        dcci_read_low(base + ivec2(2, 2))
+    );
 
-		#define P(r, c) getPixel(lr_origin + ivec2(c, r))
-
-		float d1 = 0.0;
-		d1 += abs(P(1,0) - P(0,1));
-		d1 += abs(P(2,0) - P(1,1)) + abs(P(1,1) - P(0,2));
-		d1 += abs(P(3,0) - P(2,1)) + abs(P(2,1) - P(1,2)) + abs(P(1,2) - P(0,3));
-		d1 += abs(P(3,1) - P(2,2)) + abs(P(2,2) - P(1,3));
-		d1 += abs(P(3,2) - P(2,3));
-
-		float d2 = 0.0;
-		d2 += abs(P(0,2) - P(1,3));
-		d2 += abs(P(0,1) - P(1,2)) + abs(P(1,2) - P(2,3));
-		d2 += abs(P(0,0) - P(1,1)) + abs(P(1,1) - P(2,2)) + abs(P(2,2) - P(3,3));
-		d2 += abs(P(1,0) - P(2,1)) + abs(P(2,1) - P(3,2));
-		d2 += abs(P(2,0) - P(3,1));
-
-		#undef P
-		#define P_RGB(r, c) getPixelRGB(lr_origin + ivec2(c, r))
-
-		vec3 v1_0 = P_RGB(0, 3);
-		vec3 v1_1 = P_RGB(1, 2);
-		vec3 v1_2 = P_RGB(2, 1);
-		vec3 v1_3 = P_RGB(3, 0);
-
-		vec3 v2_0 = P_RGB(0, 0);
-		vec3 v2_1 = P_RGB(1, 1);
-		vec3 v2_2 = P_RGB(2, 2);
-		vec3 v2_3 = P_RGB(3, 3);
-
-		#undef P_RGB
-
-		vec3 p1 = CUBIC_WEIGHTS.x * v1_0 + CUBIC_WEIGHTS.y * v1_1 + CUBIC_WEIGHTS.z * v1_2 + CUBIC_WEIGHTS.w * v1_3;
-		vec3 p2 = CUBIC_WEIGHTS.x * v2_0 + CUBIC_WEIGHTS.y * v2_1 + CUBIC_WEIGHTS.z * v2_2 + CUBIC_WEIGHTS.w * v2_3;
-
-		vec3 result;
-		if ((1.0 + d1) / (1.0 + d2) > T) {
-			result = p2;
-		} else if ((1.0 + d2) / (1.0 + d1) > T) {
-			result = p1;
-		} else {
-			float w1 = 1.0 / (1.0 + pow(d1, K));
-			float w2 = 1.0 / (1.0 + pow(d2, K));
-			result = (w1 * p1 + w2 * p2) / (w1 + w2);
-		}
-		return delinearize(vec4(result, 1.0));
-	}
-
-	return vec4(0.0, 0.0, 0.0, 1.0);
-
+    return vec4(
+        dcci_mix_directions(value1, value2, gradient1, gradient2),
+        0.0,
+        0.0,
+        1.0
+    );
 }
 
-//!HOOK MAIN
-//!BIND DCCI_PRE
-//!BIND HOOKED
-//!DESC [DCCI_RT] fin
+//!HOOK LUMA
+//!BIND DCCI_PAPER_LUMA_DIAG
+//!DESC [DCCI_RT] orthogonal
 //!WIDTH HOOKED.w 2 *
 //!HEIGHT HOOKED.h 2 *
-//!WHEN OUTPUT.w HOOKED.w 1.200 * > OUTPUT.h HOOKED.h 1.200 * > *
+//!WHEN OUTPUT.w HOOKED.w 1.2 * > OUTPUT.h HOOKED.h 1.2 * > *
+//!OFFSET 0.5 0.5
+//!COMPONENTS 1
 
-const vec4 CUBIC_WEIGHTS = vec4(-0.0625, 0.5625, 0.5625, -0.0625);
+#define GRAD_SCALE 255.0
 
-float getMixedPixel(ivec2 coord) {
-	bvec2 is_odd = bvec2(coord % 2);
-	if (!is_odd.x && !is_odd.y) {
-		return linearize(texelFetch(HOOKED_raw, coord / 2, 0)).r;
-	} else {
-		return linearize(texelFetch(DCCI_PRE_raw, coord, 0)).r;
-	}
+ivec2 dcci_clamp_diag_pixel(ivec2 pixel, ivec2 size) {
+    return clamp(pixel, ivec2(0), size - 1);
 }
 
-vec3 getMixedPixelRGB(ivec2 coord) {
-	bvec2 is_odd = bvec2(coord % 2);
-	if (!is_odd.x && !is_odd.y) {
-		return linearize(texelFetch(HOOKED_raw, coord / 2, 0)).rgb;
-	} else {
-		return linearize(texelFetch(DCCI_PRE_raw, coord, 0)).rgb;
-	}
+float dcci_read_diag(ivec2 pixel) {
+    ivec2 size = ivec2(DCCI_PAPER_LUMA_DIAG_size);
+    return DCCI_PAPER_LUMA_DIAG_mul * texelFetch(
+        DCCI_PAPER_LUMA_DIAG_raw,
+        dcci_clamp_diag_pixel(pixel, size),
+        0
+    ).x;
+}
+
+float dcci_orthogonal_delta(ivec2 pixel, int direction) {
+    float a;
+    float b;
+    if (direction == 1) {
+        a = dcci_read_diag(pixel + ivec2(-1, 0));
+        b = dcci_read_diag(pixel + ivec2(1, 0));
+    } else {
+        a = dcci_read_diag(pixel + ivec2(0, -1));
+        b = dcci_read_diag(pixel + ivec2(0, 1));
+    }
+    return abs(a - b) * GRAD_SCALE;
+}
+
+float dcci_orth_cubic(
+    float a,
+    float b,
+    float c,
+    float d
+) {
+    return (-a + 9.0 * b + 9.0 * c - d) / 16.0;
+}
+
+float dcci_mix_orthogonal(
+    float value_x,
+    float value_y,
+    float gradient_x,
+    float gradient_y
+) {
+    if (1.0 + gradient_x > T * (1.0 + gradient_y))
+        return clamp(value_y, 0.0, 1.0);
+    if (1.0 + gradient_y > T * (1.0 + gradient_x))
+        return clamp(value_x, 0.0, 1.0);
+
+    float weight_x = 1.0 / (1.0 + pow(gradient_x, K));
+    float weight_y = 1.0 / (1.0 + pow(gradient_y, K));
+    return clamp(
+        (weight_x * value_x + weight_y * value_y) / (weight_x + weight_y),
+        0.0,
+        1.0
+    );
 }
 
 vec4 hook() {
+    ivec2 size = ivec2(DCCI_PAPER_LUMA_DIAG_size);
+    ivec2 pixel = ivec2(floor(
+        DCCI_PAPER_LUMA_DIAG_pos * DCCI_PAPER_LUMA_DIAG_size
+    ));
+    pixel = clamp(pixel, ivec2(0), size - 1);
 
-	ivec2 hr_coord = ivec2(floor(gl_FragCoord.xy));
-	bvec2 is_odd = bvec2(hr_coord % 2);
+    int odd_x = pixel.x - 2 * (pixel.x / 2);
+    int odd_y = pixel.y - 2 * (pixel.y / 2);
+    if (odd_x == odd_y)
+        return vec4(dcci_read_diag(pixel), 0.0, 0.0, 1.0);
 
-	if (is_odd.x == is_odd.y) {
-		return vec4(texelFetch(DCCI_PRE_raw, hr_coord, 0).rgb, 1.0);
-	}
+    float gradient_x = 0.0;
+    float gradient_y = 0.0;
+    const ivec2 offsets[5] = ivec2[5](
+        ivec2(0, 0),
+        ivec2(-2, 0),
+        ivec2(2, 0),
+        ivec2(0, -2),
+        ivec2(0, 2)
+    );
+    for (int i = 0; i < 5; ++i) {
+        ivec2 sample_pixel = pixel + offsets[i];
+        if (sample_pixel.x < 0 || sample_pixel.y < 0 ||
+            sample_pixel.x >= size.x || sample_pixel.y >= size.y)
+        {
+            continue;
+        }
+        gradient_x += dcci_orthogonal_delta(sample_pixel, 1);
+        gradient_y += dcci_orthogonal_delta(sample_pixel, 2);
+    }
 
-	#define A5(r, c) getMixedPixel(hr_coord + ivec2(c - 2, r - 2))
-
-	float d1 = 0.0;
-	d1 += abs(A5(0,1) - A5(0,3)) + abs(A5(2,1) - A5(2,3)) + abs(A5(4,1) - A5(4,3));
-	d1 += abs(A5(1,0) - A5(1,2)) + abs(A5(1,2) - A5(1,4));
-	d1 += abs(A5(3,0) - A5(3,2)) + abs(A5(3,2) - A5(3,4));
-
-	float d2 = 0.0;
-	d2 += abs(A5(1,0) - A5(3,0)) + abs(A5(1,2) - A5(3,2)) + abs(A5(1,4) - A5(3,4));
-	d2 += abs(A5(0,1) - A5(2,1)) + abs(A5(2,1) - A5(4,1));
-	d2 += abs(A5(0,3) - A5(2,3)) + abs(A5(2,3) - A5(4,3));
-
-	#undef A5
-	#define A7_RGB(r, c) getMixedPixelRGB(hr_coord + ivec2(c - 3, r - 3))
-
-	vec3 h0 = A7_RGB(3, 0);
-	vec3 h1 = A7_RGB(3, 2);
-	vec3 h2 = A7_RGB(3, 4);
-	vec3 h3 = A7_RGB(3, 6);
-
-	vec3 v0 = A7_RGB(0, 3);
-	vec3 v1 = A7_RGB(2, 3);
-	vec3 v2 = A7_RGB(4, 3);
-	vec3 v3 = A7_RGB(6, 3);
-
-	#undef A7_RGB
-
-	vec3 p1 = CUBIC_WEIGHTS.x * h0 + CUBIC_WEIGHTS.y * h1 + CUBIC_WEIGHTS.z * h2 + CUBIC_WEIGHTS.w * h3;
-	vec3 p2 = CUBIC_WEIGHTS.x * v0 + CUBIC_WEIGHTS.y * v1 + CUBIC_WEIGHTS.z * v2 + CUBIC_WEIGHTS.w * v3;
-
-	vec3 result;
-	if ((1.0 + d1) / (1.0 + d2) > T) {
-		result = p2;
-	} else if ((1.0 + d2) / (1.0 + d1) > T) {
-		result = p1;
-	} else {
-		float w1 = 1.0 / (1.0 + pow(d1, K));
-		float w2 = 1.0 / (1.0 + pow(d2, K));
-		result = (w1 * p1 + w2 * p2) / (w1 + w2);
-	}
-
-	return delinearize(vec4(result, 1.0));
-
+    float value_x = dcci_orth_cubic(
+        dcci_read_diag(pixel + ivec2(-3, 0)),
+        dcci_read_diag(pixel + ivec2(-1, 0)),
+        dcci_read_diag(pixel + ivec2(1, 0)),
+        dcci_read_diag(pixel + ivec2(3, 0))
+    );
+    float value_y = dcci_orth_cubic(
+        dcci_read_diag(pixel + ivec2(0, -3)),
+        dcci_read_diag(pixel + ivec2(0, -1)),
+        dcci_read_diag(pixel + ivec2(0, 1)),
+        dcci_read_diag(pixel + ivec2(0, 3))
+    );
+    return vec4(
+        dcci_mix_orthogonal(
+            value_x,
+            value_y,
+            gradient_x,
+            gradient_y
+        ),
+        0.0,
+        0.0,
+        1.0
+    );
 }
 
